@@ -1,0 +1,160 @@
+
+---
+title: "Technical Audit of Healthcare Coverage Policy Models"
+subtitle: "Explainable AI - Project 2 | Group 2"
+author: "Lindsay Lopez, Tony Chau, Nick Melchiore, Joshua Keller"
+date: "December 9, 2026"
+format:
+  revealjs:
+    theme: default
+    slide-number: true
+    embed-resources: true
+    width: 1280
+    height: 720
+    include-in-header:
+      text: |
+        <style>
+          .reveal { font-size: 28px !important; }
+          .reveal h1 { font-size: 1.8em !important; }
+          .reveal h2 { font-size: 1.5em !important; }
+          .reveal h3 { font-size: 1.2em !important; }
+          .reveal li { margin-bottom: 0.3em; }
+        </style>
+---
+
+---
+
+## Project Overview
+
+- Conduct a technical audit of a black-box healthcare coverage model.
+- Investigate the Medicare eligibility threshold at age 65.
+- Evaluate LIME and Kernel SHAP explanations.
+- Develop boundary-respecting improvements.
+
+## Project Timeline
+
+- **Week 1:** Exploration & Baseline
+- **Week 2:** The Step-Function Vulnerability
+- **Week 3:** First-Principles Implementation
+- **Week 4:** Synthesis & Evaluation
+
+## Week 1: Exploration & Baseline
+
+### Dataset Overview
+
+- 10,000 real US Census records from the ACS.
+- 5,000 records from New York.
+- 5,000 records from Pennsylvania.
+- 20 variables, including 18 model input features.
+- Target variable: Public coverage (PUBCOV).
+
+### Data Quality
+
+- No missing values.
+- 421 repeated records (4.21%).
+- Repeated records were retained because individuals may share identical characteristics.
+
+## Feature Distributions
+
+:::: {.columns}
+
+::: {.column width="55%"}
+
+![](images/age_distribution.png){width=100%}
+
+:::
+
+::: {.column width="45%"}
+
+### Key Observations
+
+- Age range: 0–95 years.
+- Average age: 42.48 years.
+- 39.31% have public coverage.
+- 60.69% do not have public coverage.
+- Personal income is right-skewed.
+
+:::
+
+::::
+
+## Medicare Eligibility Threshold
+
+### Observed Public Coverage
+
+| Age Group | Public Coverage |
+|---|---:|
+| 55–64 | 22.92% |
+| 65–74 | 94.24% |
+
+### Key Finding
+
+- Coverage increases by **71.32 percentage points** between these age groups.
+- This substantial increase motivates further investigation around the Medicare eligibility threshold at age 65.
+
+## Baseline Model Predictions
+
+:::: {.columns}
+
+::: {.column width="60%"}
+
+![](images/coverage_comparison.png){width=100%}
+
+:::
+
+::: {.column width="40%"}
+
+### Coverage Comparison
+
+- Observed: 39.31%
+- Predicted: 64.88%
+
+### Key Finding
+
+The model overpredicts public coverage by **25.57 percentage points**.
+
+:::
+
+::::
+
+## Baseline Model Performance
+
+:::: {.columns}
+
+::: {.column width="45%"}
+
+| Metric | Result |
+|---|---:|
+| Accuracy | 57.53% |
+| Precision | 47.56% |
+| Recall | 78.50% |
+| F1-Score | 59.24% |
+| ROC AUC | 80.50% |
+
+:::
+
+::: {.column width="55%"}
+
+![](images/roc_curve.png){width=100%}
+
+:::
+
+::::
+
+**Key Finding:** Strong ranking ability but relatively low classification accuracy.
+
+## Week 1: Key Findings
+
+- The model overpredicts public healthcare coverage.
+- High recall but relatively low precision.
+- Accuracy falls below the majority-class baseline of 60.69%.
+- Observed coverage increases substantially around age 65.
+
+### Next Steps
+
+- Examine model behavior between ages 55 and 75.
+- Evaluate LIME and Kernel SHAP around the Medicare threshold.
+
+**Next:** Week 2 - The Step-Function Vulnerability
+
+
