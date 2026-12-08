@@ -19,9 +19,9 @@ format:
           .reveal h2 { font-size: 1.5em !important; }
           .reveal h3 { font-size: 1.2em !important; }
           .reveal li { margin-bottom: 0.3em; }
+          .reveal table { font-size: 0.85em; }
+          .reveal p { margin: 0.4em 0; }
         </style>
----
-
 ---
 
 ## Project Overview
@@ -29,7 +29,8 @@ format:
 - Conduct a technical audit of a black-box healthcare coverage model.
 - Investigate the Medicare eligibility threshold at age 65.
 - Evaluate LIME and Kernel SHAP explanations.
-- Develop boundary-respecting improvements.
+- Develop boundary-respecting explanation methods.
+- Identify potential risks and provide deployment recommendations.
 
 ## Project Timeline
 
@@ -38,21 +39,42 @@ format:
 - **Week 3:** First-Principles Implementation
 - **Week 4:** Synthesis & Evaluation
 
-## Week 1: Exploration & Baseline
+# Week 1
 
-### Dataset Overview
+Exploration & Baseline
+
+## Dataset Overview
+
+:::: {.columns}
+
+::: {.column width="55%"}
+
+### Dataset
 
 - 10,000 real US Census records from the ACS.
 - 5,000 records from New York.
 - 5,000 records from Pennsylvania.
-- 20 variables, including 18 model input features.
+- 20 variables, including 18 model inputs.
 - Target variable: Public coverage (PUBCOV).
+
+:::
+
+::: {.column width="45%"}
 
 ### Data Quality
 
 - No missing values.
 - 421 repeated records (4.21%).
 - Repeated records were retained because individuals may share identical characteristics.
+
+### Model Access
+
+- Vendor API black-box scoring service.
+- Probability matrix: 10,000 × 2.
+
+:::
+
+::::
 
 ## Feature Distributions
 
@@ -90,7 +112,8 @@ format:
 ### Key Finding
 
 - Coverage increases by **71.32 percentage points** between these age groups.
-- This substantial increase motivates further investigation around the Medicare eligibility threshold at age 65.
+- This motivates further investigation around age 65.
+- Observed public coverage is not equivalent to legal Medicare eligibility.
 
 ## Baseline Model Predictions
 
@@ -155,6 +178,379 @@ The model overpredicts public coverage by **25.57 percentage points**.
 - Examine model behavior between ages 55 and 75.
 - Evaluate LIME and Kernel SHAP around the Medicare threshold.
 
-**Next:** Week 2 - The Step-Function Vulnerability
+# Week 2
 
+The Step-Function Vulnerability
 
+## Black-Box Boundary Analysis
+
+### Experimental Setup
+
+- Select a 64-year-old applicant without observed public coverage.
+- Hold all non-age features constant.
+- Vary age from 55 to 75.
+- Measure changes in predicted probability.
+
+### Vendor Model Results
+
+| Age | Predicted Probability |
+|---|---:|
+| 63 | 79.11% |
+| 64 | 80.83% |
+| 65 | 82.45% |
+| 66 | 83.96% |
+
+**Finding:** The selected applicant's probability increases gradually rather than showing a sharp discontinuity at age 65.
+
+## LIME Analysis
+
+### Local Interpretable Model-Agnostic Explanations
+
+- Generates synthetic perturbations around an applicant.
+- Queries the black-box model.
+- Fits a locally weighted linear surrogate.
+
+| Metric | Result |
+|---|---:|
+| Generated perturbations | 4,999 |
+| Boundary breach rate | 48.49% |
+| Weighted boundary breach | 48.32% |
+| Weighted R² | 0.5298 |
+| Applicant approximation error | 17.45 pp |
+
+**Key Finding:** Nearly half of the synthetic perturbations cross the age-65 boundary.
+
+## LIME: Explanation Reliability
+
+:::: {.columns}
+
+::: {.column width="50%"}
+
+### Prediction Comparison
+
+| Method | Probability |
+|---|---:|
+| Black-box model | 80.83% |
+| LIME surrogate | 63.37% |
+
+Approximation error: **17.45 pp**
+
+:::
+
+::: {.column width="50%"}
+
+### Age Sensitivity
+
+| Measurement | Change |
+|---|---:|
+| Vendor: age 64 to 65 | 1.62 pp |
+| LIME: estimated annual change | 0.42 pp |
+
+:::
+
+::::
+
+### Diagnosis
+
+- Overly broad perturbation neighborhood.
+- Synthetic samples may contain unrealistic ages.
+- The local surrogate does not accurately reproduce the applicant's prediction.
+
+## Kernel SHAP Analysis
+
+### Experimental Setup
+
+- Use 10 K-means background centroids.
+- Evaluate feature contributions through background substitution.
+- Examine age attribution and boundary crossings.
+
+| Metric | Result |
+|---|---:|
+| Evaluated input rows | 1,001 |
+| Rows crossing age 65 | 50 |
+| Query boundary breach rate | 5.00% |
+| Age SHAP attribution | +0.2155 |
+| Additivity error | 0.0000 |
+
+**Key Finding:** Age receives the largest positive SHAP attribution.
+
+## Kernel SHAP: Background Representation
+
+| Age Representation | Percentage |
+|---|---:|
+| Original dataset aged 65 or older | 21.16% |
+| Compressed background weight aged 65 or older | 0.03% |
+
+### Background Sensitivity
+
+| Metric | K-means | Age-local |
+|---|---:|---:|
+| Expected probability | 0.5196 | 0.5131 |
+| Age SHAP attribution | 0.2155 | 0.0302 |
+| Query breach rate | 5.00% | 0.00% |
+| Additivity error | 0.0000 | 0.0000 |
+
+**Finding:** Age attribution depends substantially on the selected background reference.
+
+## Week 2: LIME vs. Kernel SHAP
+
+| Measurement | LIME | Kernel SHAP |
+|---|---|---|
+| Sampling method | Synthetic perturbations | Background substitution |
+| Boundary breach | 48.49% | 5.00% |
+| Age importance rank | Second | First |
+| Evaluation | Weighted R² = 0.5298 | Additivity error = 0 |
+| Primary concern | Overly broad sampling | Poor background representation |
+
+### Key Findings
+
+- Both methods lack explicit awareness of the statutory boundary.
+- Their boundary breach rates measure different sampling processes.
+- Accurate prediction reconstruction does not guarantee an appropriate explanation.
+
+# Week 3
+
+First-Principles Implementation
+
+## Mathematical Analysis of Surrogate Failure
+
+### Ideal Statutory Step Function
+
+$$
+f(x)=a+\Delta\mathbb{I}(x\geq65)
+$$
+
+### Weighted Linear Surrogate
+
+$$
+\beta_1 =
+\frac{\operatorname{Cov}_w(X,f(X))}
+{\operatorname{Var}_w(X)}
+$$
+
+### Interpretation
+
+- A linear surrogate cannot exactly reproduce a vertical discontinuity.
+- Sampling across the boundary produces a positive fitted slope.
+- The ideal step has a zero derivative immediately below age 65.
+- The vendor model is not assumed to be an exact step function.
+
+## Empirical Surrogate Analysis
+
+### Actual Vendor Model
+
+| Measurement | Change |
+|---|---:|
+| Age 63 to 64 | 1.7168 pp |
+| Age 64 to 65 | 1.6184 pp |
+| Age 65 to 66 | 1.5185 pp |
+| Weighted surrogate slope | 1.6635 pp/year |
+
+### Interpretation
+
+- The selected applicant's predictions increase gradually.
+- The fitted slope summarizes the vendor model's local behavior.
+- The results do not demonstrate a sharp discontinuity at age 65.
+
+## Boundary-Aware Perturbation Rule
+
+### Proposed Constraint
+
+For applicants below age 65:
+
+$$
+0 \leq A' < 65
+$$
+
+For applicants aged 65 or older:
+
+$$
+A' \geq 65
+$$
+
+### Objectives
+
+- Prevent synthetic ages from crossing the statutory boundary.
+- Preserve realistic integer ages.
+- Improve the relevance of the local explanation.
+- Keep the original vendor model unchanged.
+
+## Bounded Gaussian Experiment
+
+| Metric | Unbounded | Bounded |
+|---|---:|---:|
+| Perturbations | 5,000 | 5,000 |
+| Minimum sampled age | 57 | 55 |
+| Maximum sampled age | 71 | 64 |
+| Boundary breach rate | 39.78% | 0.00% |
+| Mean vendor probability | 0.80569 | 0.78496 |
+
+### Key Finding
+
+- Bounded Gaussian sampling eliminates age-65 boundary crossings.
+- Other applicant features remain unchanged.
+- This experiment addresses local perturbation sampling, not Kernel SHAP coalition masking directly.
+
+## LIME: Proposed Sampling Methods
+
+| Method | Description |
+|---|---|
+| Unrestricted | Original LIME-style Gaussian sampling |
+| Adaptive | Reduced Gaussian sampling scale |
+| Same-side bounded | Integer ages restricted to 0–64 |
+| Local bounded | Integer ages restricted to 55–64 |
+
+### Evaluation
+
+- Same 64-year-old applicant from Week 2.
+- Five random seeds.
+- Shared independent test neighborhood.
+- Compare boundary breaches, surrogate fidelity and applicant error.
+
+## LIME: Experimental Results
+
+| Method | Breach Rate | Shared Test R² | Applicant Error |
+|---|---:|---:|---:|
+| Unrestricted | 48.69% | 0.5148 | 18.19 pp |
+| Adaptive | 2.34% | 0.5480 | 17.04 pp |
+| Same-side bounded | 0.00% | 0.4151 | 30.84 pp |
+| Local bounded | 0.00% | 0.5497 | 18.08 pp |
+
+### Key Findings
+
+- Local bounded sampling eliminates boundary breaches.
+- Shared-test R² improves by 0.0349.
+- Same-side bounded sampling alone does not guarantee better fidelity.
+- Applicant approximation error remains substantial.
+
+## Week 3: Recommendations
+
+:::: {.columns}
+
+::: {.column width="50%"}
+
+### LIME
+
+- Use local bounded age sampling.
+- Maintain integer ages within the applicant's statutory region.
+- Validate surrogate fidelity separately from boundary compliance.
+
+:::
+
+::: {.column width="50%"}
+
+### Kernel SHAP
+
+- Select policy-aware background references.
+- Distinguish within-region and cross-boundary explanations.
+- Evaluate attribution sensitivity to background selection.
+
+:::
+
+::::
+
+**Limitation:** These experiments focus primarily on one applicant. Further validation is required before deployment.
+
+# Week 4
+
+Synthesis & Evaluation
+
+## Prediction Uncertainty: NY vs. PA
+
+### Predictive Entropy
+
+$$
+H(p)=-p\log(p)-(1-p)\log(1-p)
+$$
+
+| Metric | New York | Pennsylvania |
+|---|---:|---:|
+| Number of applicants | 5,000 | 5,000 |
+| Mean predicted probability | 0.4085 | 0.6294 |
+| Mean predictive entropy | 0.4717 | 0.6548 |
+| Median predictive entropy | 0.4901 | 0.6710 |
+| Probability between 0.4 and 0.6 | 5.58% | 39.66% |
+
+**Finding:** Pennsylvania exhibits greater average prediction uncertainty.
+
+## Cross-State Prediction Uncertainty
+
+### Key Observations
+
+- Pennsylvania has higher mean predictive entropy.
+- 39.66% of Pennsylvania applicants receive probabilities between 0.4 and 0.6.
+- Only 5.58% of New York applicants fall within this range.
+- More Pennsylvania predictions are close to the classification boundary.
+
+### Interpretation
+
+These results identify differences in model prediction uncertainty between the two state cohorts.
+
+They do not independently establish discrimination or unfairness.
+
+## Kernel SHAP Attribution Stability
+
+### Experimental Setup
+
+- Five different background samples.
+- 100 background records per experiment.
+- Intended comparison of age-64 applicants in NY and PA.
+
+### Preliminary Results
+
+| State | Mean Age SHAP | Standard Deviation | Variance |
+|---|---:|---:|---:|
+| NY | 0.07196 | 0.00928 | 0.00009 |
+| PA | 0.00000 | 0.00000 | 0.00000 |
+
+- NY age attribution varies across background samples.
+- PA applicant selection requires verification.
+- Cross-state attribution conclusions remain preliminary.
+
+## Overall Project Findings
+
+| Week | Main Finding |
+|---|---|
+| Week 1 | Model overpredicts public coverage. |
+| Week 2 | LIME and Kernel SHAP exhibit different explanation limitations. |
+| Week 3 | Boundary-aware sampling eliminates age-boundary breaches but does not fully resolve explanation error. |
+| Week 4 | Prediction uncertainty differs between NY and PA. |
+
+## Limitations
+
+- Several explanation experiments focus on one applicant.
+- The vendor model does not exhibit an exact statutory step for the selected applicant.
+- Other synthetic features may still contain unrealistic combinations.
+- Kernel SHAP attribution depends on background selection.
+- Cross-state explanation stability requires additional validation.
+- Public coverage predictions are not legal eligibility determinations.
+
+## Recommendations to the Regulatory Board
+
+### Recommendation
+
+The black-box model should not be approved as the sole decision-maker for public benefit determinations.
+
+### Proposed Safeguards
+
+- Require human oversight of eligibility decisions.
+- Use boundary-aware explanation methods.
+- Validate explanations across multiple applicants and states.
+- Monitor prediction uncertainty and explanation stability.
+- Independently verify statutory eligibility requirements.
+
+## Conclusion
+
+- Model predictions and explanations require separate evaluation.
+- LIME perturbations can cross important policy boundaries.
+- Kernel SHAP explanations depend on background representation.
+- Boundary-aware sampling is a promising improvement, but further validation is necessary.
+- Reliable explanations are essential for responsible healthcare policy decisions.
+
+## Questions?
+
+### Thank You!
+
+**Group 2**
+
+Lindsay Lopez, Tony Chau, Nick Melchiore, Joshua Keller
