@@ -11,11 +11,8 @@ format:
     embed-resources: true
     width: 1280
     height: 720
+    fontsize: 28px
 ---
-
-<style>
-.reveal { font-size: 28px; }
-</style>
 
 ## Project Overview
 
