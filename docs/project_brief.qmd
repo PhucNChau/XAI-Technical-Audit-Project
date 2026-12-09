@@ -66,6 +66,18 @@ Your audit data contains cohorts from New York and Pennsylvania, which operate u
 
 1. Evaluate whether the model's prediction uncertainty and surrogate stability differ between these two state jurisdictions.
 
+   ```python
+   import pandas as pd
+   import numpy as np
+   import vendor_api
+
+   # Load the original audit dataset and separate model inputs
+   df_audit = pd.read_parquet("data/audit_sample.parquet")
+   X = df_audit.drop(columns=["PUBCOV", "STATE"])
+   y_true = df_audit["PUBCOV"]
+   feature_names = X.columns.tolist()
+   ```
+
    A. Compare prediction uncertainty between NY and PA
 
    For a binary classification model, predictive entropy - Shannon entropy is defined as:
