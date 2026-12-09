@@ -68,8 +68,6 @@ Your audit data contains cohorts from New York and Pennsylvania, which operate u
 
    A. Compare prediction uncertainty between NY and PA
 
-   #### Separate the audit data by state and get model prediction
-
    For a binary classification model, predictive entropy - Shannon entropy is defined as:
 
    $$
