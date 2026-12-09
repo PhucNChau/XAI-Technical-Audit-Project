@@ -3,26 +3,19 @@
 title: "Technical Audit of Healthcare Coverage Policy Models"
 subtitle: "Explainable AI - Project 2 | Group 2"
 author: "Lindsay Lopez, Tony Chau, Nick Melchiore, Joshua Keller"
-date: "December 9, 2026"
+date: "2026-12-09"
 format:
   revealjs:
-    theme: default
+    theme: simple
     slide-number: true
     embed-resources: true
     width: 1280
     height: 720
-    include-in-header:
-      text: |
-        <style>
-          .reveal { font-size: 28px !important; }
-          .reveal h1 { font-size: 1.8em !important; }
-          .reveal h2 { font-size: 1.5em !important; }
-          .reveal h3 { font-size: 1.2em !important; }
-          .reveal li { margin-bottom: 0.3em; }
-          .reveal table { font-size: 0.85em; }
-          .reveal p { margin: 0.4em 0; }
-        </style>
 ---
+
+<style>
+.reveal { font-size: 28px; }
+</style>
 
 ## Project Overview
 
@@ -46,7 +39,6 @@ Exploration & Baseline
 ## Dataset Overview
 
 :::: {.columns}
-
 ::: {.column width="55%"}
 
 ### Dataset
@@ -73,16 +65,14 @@ Exploration & Baseline
 - Probability matrix: 10,000 × 2.
 
 :::
-
 ::::
 
 ## Feature Distributions
 
 :::: {.columns}
-
 ::: {.column width="55%"}
 
-![](images/age_distribution.png){width=100%}
+![](images/age_distribution.png){width="100%"}
 
 :::
 
@@ -97,7 +87,6 @@ Exploration & Baseline
 - Personal income is right-skewed.
 
 :::
-
 ::::
 
 ## Medicare Eligibility Threshold
@@ -105,7 +94,7 @@ Exploration & Baseline
 ### Observed Public Coverage
 
 | Age Group | Public Coverage |
-|---|---:|
+|-----------|----------------:|
 | 55–64 | 22.92% |
 | 65–74 | 94.24% |
 
@@ -118,10 +107,9 @@ Exploration & Baseline
 ## Baseline Model Predictions
 
 :::: {.columns}
-
 ::: {.column width="60%"}
 
-![](images/coverage_comparison.png){width=100%}
+![](images/coverage_comparison.png){width="100%"}
 
 :::
 
@@ -137,17 +125,15 @@ Exploration & Baseline
 The model overpredicts public coverage by **25.57 percentage points**.
 
 :::
-
 ::::
 
 ## Baseline Model Performance
 
 :::: {.columns}
-
 ::: {.column width="45%"}
 
 | Metric | Result |
-|---|---:|
+|--------|-------:|
 | Accuracy | 57.53% |
 | Precision | 47.56% |
 | Recall | 78.50% |
@@ -158,10 +144,9 @@ The model overpredicts public coverage by **25.57 percentage points**.
 
 ::: {.column width="55%"}
 
-![](images/roc_curve.png){width=100%}
+![](images/roc_curve.png){width="100%"}
 
 :::
-
 ::::
 
 **Key Finding:** Strong ranking ability but relatively low classification accuracy.
@@ -194,13 +179,17 @@ The Step-Function Vulnerability
 ### Vendor Model Results
 
 | Age | Predicted Probability |
-|---|---:|
+|-----|----------------------:|
 | 63 | 79.11% |
 | 64 | 80.83% |
 | 65 | 82.45% |
 | 66 | 83.96% |
 
 **Finding:** The selected applicant's probability increases gradually rather than showing a sharp discontinuity at age 65.
+
+## Controlled Age Sweep
+
+![](images/controlled_age_sweep.png){style="width:100%;max-height:550px;object-fit:contain"}
 
 ## LIME Analysis
 
@@ -211,7 +200,7 @@ The Step-Function Vulnerability
 - Fits a locally weighted linear surrogate.
 
 | Metric | Result |
-|---|---:|
+|--------|-------:|
 | Generated perturbations | 4,999 |
 | Boundary breach rate | 48.49% |
 | Weighted boundary breach | 48.32% |
@@ -223,13 +212,12 @@ The Step-Function Vulnerability
 ## LIME: Explanation Reliability
 
 :::: {.columns}
-
 ::: {.column width="50%"}
 
 ### Prediction Comparison
 
 | Method | Probability |
-|---|---:|
+|--------|------------:|
 | Black-box model | 80.83% |
 | LIME surrogate | 63.37% |
 
@@ -242,12 +230,11 @@ Approximation error: **17.45 pp**
 ### Age Sensitivity
 
 | Measurement | Change |
-|---|---:|
+|-------------|-------:|
 | Vendor: age 64 to 65 | 1.62 pp |
 | LIME: estimated annual change | 0.42 pp |
 
 :::
-
 ::::
 
 ### Diagnosis
@@ -265,7 +252,7 @@ Approximation error: **17.45 pp**
 - Examine age attribution and boundary crossings.
 
 | Metric | Result |
-|---|---:|
+|--------|-------:|
 | Evaluated input rows | 1,001 |
 | Rows crossing age 65 | 50 |
 | Query boundary breach rate | 5.00% |
@@ -277,14 +264,14 @@ Approximation error: **17.45 pp**
 ## Kernel SHAP: Background Representation
 
 | Age Representation | Percentage |
-|---|---:|
+|--------------------|-----------:|
 | Original dataset aged 65 or older | 21.16% |
 | Compressed background weight aged 65 or older | 0.03% |
 
 ### Background Sensitivity
 
 | Metric | K-means | Age-local |
-|---|---:|---:|
+|--------|--------:|----------:|
 | Expected probability | 0.5196 | 0.5131 |
 | Age SHAP attribution | 0.2155 | 0.0302 |
 | Query breach rate | 5.00% | 0.00% |
@@ -295,7 +282,7 @@ Approximation error: **17.45 pp**
 ## Week 2: LIME vs. Kernel SHAP
 
 | Measurement | LIME | Kernel SHAP |
-|---|---|---|
+|-------------|------|-------------|
 | Sampling method | Synthetic perturbations | Background substitution |
 | Boundary breach | 48.49% | 5.00% |
 | Age importance rank | Second | First |
@@ -340,7 +327,7 @@ $$
 ### Actual Vendor Model
 
 | Measurement | Change |
-|---|---:|
+|-------------|-------:|
 | Age 63 to 64 | 1.7168 pp |
 | Age 64 to 65 | 1.6184 pp |
 | Age 65 to 66 | 1.5185 pp |
@@ -378,7 +365,7 @@ $$
 ## Bounded Gaussian Experiment
 
 | Metric | Unbounded | Bounded |
-|---|---:|---:|
+|--------|----------:|--------:|
 | Perturbations | 5,000 | 5,000 |
 | Minimum sampled age | 57 | 55 |
 | Maximum sampled age | 71 | 64 |
@@ -394,7 +381,7 @@ $$
 ## LIME: Proposed Sampling Methods
 
 | Method | Description |
-|---|---|
+|--------|-------------|
 | Unrestricted | Original LIME-style Gaussian sampling |
 | Adaptive | Reduced Gaussian sampling scale |
 | Same-side bounded | Integer ages restricted to 0–64 |
@@ -410,7 +397,7 @@ $$
 ## LIME: Experimental Results
 
 | Method | Breach Rate | Shared Test R² | Applicant Error |
-|---|---:|---:|---:|
+|--------|------------:|---------------:|----------------:|
 | Unrestricted | 48.69% | 0.5148 | 18.19 pp |
 | Adaptive | 2.34% | 0.5480 | 17.04 pp |
 | Same-side bounded | 0.00% | 0.4151 | 30.84 pp |
@@ -423,10 +410,24 @@ $$
 - Same-side bounded sampling alone does not guarantee better fidelity.
 - Applicant approximation error remains substantial.
 
+## Kernel SHAP: Eligibility-Aware Background
+
+### Proposed Solution
+
+- Restrict background records to the applicant's age-eligibility region.
+- For the age-64 applicant, retain 7,884 pre-65 records.
+- Generate 10 K-means centroids; all ages range from 23 to 50.
+
+| Metric | Original | Restricted |
+|--------|---------:|-----------:|
+| Expected probability | 0.5196 | 0.5307 |
+| Age SHAP value | 0.2155 | 0.2486 |
+
+**Finding:** No post-65 centroid ages; attribution changes with the reference population.
+
 ## Week 3: Recommendations
 
 :::: {.columns}
-
 ::: {.column width="50%"}
 
 ### LIME
@@ -441,12 +442,11 @@ $$
 
 ### Kernel SHAP
 
-- Select policy-aware background references.
+- Use eligibility-aware background sampling (tested for the pre-65 applicant).
 - Distinguish within-region and cross-boundary explanations.
 - Evaluate attribution sensitivity to background selection.
 
 :::
-
 ::::
 
 **Limitation:** These experiments focus primarily on one applicant. Further validation is required before deployment.
@@ -464,7 +464,7 @@ H(p)=-p\log(p)-(1-p)\log(1-p)
 $$
 
 | Metric | New York | Pennsylvania |
-|---|---:|---:|
+|--------|---------:|-------------:|
 | Number of applicants | 5,000 | 5,000 |
 | Mean predicted probability | 0.4085 | 0.6294 |
 | Mean predictive entropy | 0.4717 | 0.6548 |
@@ -499,7 +499,7 @@ They do not independently establish discrimination or unfairness.
 ### Preliminary Results
 
 | State | Mean Age SHAP | Standard Deviation | Variance |
-|---|---:|---:|---:|
+|-------|--------------:|-------------------:|---------:|
 | NY | 0.07156 | 0.00861 | 0.00007 |
 | PA | 0.06135 | 0.00681 | 0.00005 |
 
@@ -509,7 +509,7 @@ They do not independently establish discrimination or unfairness.
 ## Overall Project Findings
 
 | Week | Main Finding |
-|---|---|
+|------|--------------|
 | Week 1 | Model overpredicts public coverage. |
 | Week 2 | LIME and Kernel SHAP exhibit different explanation limitations. |
 | Week 3 | Boundary-aware sampling eliminates age-boundary breaches but does not fully resolve explanation error. |
