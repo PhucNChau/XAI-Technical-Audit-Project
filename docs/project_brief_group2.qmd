@@ -1,0 +1,760 @@
+---
+title: "Technical Audit Assignment: Boundary Discontinuities in Healthcare Coverage Models"
+subtitle: "Course: Explainable AI | Team Project 2"
+date: last-modified
+format:
+  html:
+    embed-resources: true
+    toc: true
+    code-fold: show
+    theme: cosmo
+---
+# The Audit Report
+
+## Week 1: Exploration & Baseline
+
+### Dataset
+
+The study uses 10,000 real U.S. Census records from the American Community Survey (ACS), consisting of 5,000 records from New York and 5,000 from Pennsylvania. The dataset contains 20 variables, including 18 model input features, with public healthcare coverage (PUBCOV) as the target variable.
+
+### Data Quality
+
+The dataset contains no missing values. A total of 421 repeated records (4.21%) were identified and retained because different individuals may share identical demographic and socioeconomic characteristics. Removing these records could unintentionally exclude valid observations.
+
+### Feature Distributions Summary
+
+The dataset includes individuals aged 0–95, with an average age of 42.48 years. Approximately 39.31% have public healthcare coverage, compared with 60.69% without coverage, indicating moderate class imbalance. Personal income is right-skewed, with a relatively small number of individuals reporting substantially higher incomes.
+
+![Age distribution of the dataset](images/age_distribution.png){width="100%"}
+
+### Blackbox Model Characteristics
+
+The baseline model demonstrates a substantial discrepancy between observed and predicted public healthcare coverage. While the observed coverage rate is 39.31%, the model predicts coverage for 64.88% of the population, representing an overprediction of 25.57 percentage points. This indicates that the model tends to classify more individuals as having public healthcare coverage than are actually covered.
+
+The classification metrics provide additional insight into this behavior. The model achieves a recall of 78.50%, indicating that it identifies a relatively large proportion of individuals with actual public coverage. However, its precision is considerably lower at 47.56%, suggesting that many predicted positive cases are false positives. The resulting F1-score is 59.24%, while accuracy is 57.53%.
+
+Notably, the model's accuracy falls below the majority-class baseline of 60.69%, which represents the accuracy of a classifier that always predicts the negative class. Nevertheless, the ROC-AUC of 80.50% indicates that the model retains a reasonable ability to distinguish between individuals with and without public coverage. This difference suggests that the model's classification performance may be affected by its decision threshold rather than an inability to distinguish between the two classes.
+
+:::: {.columns}
+::: {.column width="60%"}
+
+![Baseline predictions of blackbox model](images/coverage_comparison.png){width="100%"}
+
+:::
+
+::: {.column width="40%"}
+
+![AUC-ROC Curve](images/roc_curve.png){width="100%"}
+
+:::
+::::
+
+| Metric | Result |
+|--------|-------:|
+| Accuracy | 57.53% |
+| Precision | 47.56% |
+| Recall | 78.50% |
+| F1-Score | 59.24% |
+| ROC AUC | 80.50% |
+: Baseline model performance {#tbl-model-performance}
+
+## Week 2: The Step-Function Vulnerability
+
+### Black-Box Boundary Analysis
+
+A 64-year-old applicant without observed public healthcare coverage was selected as the reference individual. All non-age features were held constant while age was varied from 55 to 75. The model's predicted probability of public coverage was recorded at each age to examine its sensitivity to age, particularly around the Medicare eligibility threshold of 65.
+
+![](images/controlled_age_sweep.png){style="width:100%;max-height:550px;object-fit:contain"}
+
+The result shows that the selected applicant’s probability increases gradually rather than showing a sharp discontinuity at age 65. This indicates that the model exhibits probability leakage for individuals in their early 60s.
+
+```python
+# Import data analysis and visualization libraries
+import pandas as pd
+import numpy as np
+import matplotlib.pyplot as plt
+import seaborn as sns
+from IPython.display import display
+import vendor_api
+
+# Configure display settings
+pd.set_option("display.max_columns", None)
+sns.set_theme(style="whitegrid")
+
+# Load the original audit dataset and separate model inputs
+df_audit = pd.read_parquet("data/audit_sample.parquet")
+X = df_audit.drop(columns=["PUBCOV", "STATE"])
+y_true = df_audit["PUBCOV"]
+feature_names = X.columns.tolist()
+non_age_features = [f for f in feature_names if f != "AGEP"]
+assert X.shape == (10000, 18)
+assert X.index.is_unique and y_true.isin([0, 1]).all()
+
+# Establish experimental parameters
+age_boundary = 65
+age_range = np.arange(55, 76)
+tol = 1e-10
+
+# Query and validate the public black-box interface
+def score_blackbox(inputs):
+   probs = np.asarray(vendor_api.predict_proba(inputs))
+   labels = np.asarray(vendor_api.predict(inputs))
+   assert probs.shape == (len(inputs), 2)
+   assert labels.shape == (len(inputs),)
+   assert np.isfinite(probs).all()
+   assert ((probs >= 0) & (probs <= 1)).all()
+   assert np.allclose(probs.sum(axis=1), 1)
+   assert np.isin(labels, [0, 1]).all()
+   return probs[:, 1], labels
+
+# Calculate and display the reference step function
+statutory_values = (age_range >= age_boundary).astype(int)
+df_statutory = pd.DataFrame({"Age": age_range, "Reference": statutory_values})
+display(df_statutory)
+
+# Find qualifying records and preserve the original selection rule
+candidate_positions = np.flatnonzero(((X["AGEP"] == 64) & (y_true == 0)).to_numpy())
+assert len(candidate_positions) >= 3
+applicant_position = int(candidate_positions[2])
+individual_64 = df_audit.iloc[[applicant_position]].copy()
+X_applicant = individual_64[feature_names].copy()
+
+# Create copies of the applicant and change only age
+X_age_sweep = pd.concat([X_applicant] * len(age_range), ignore_index=True)
+X_age_sweep["AGEP"] = age_range
+
+# Query the model and store both scores and labels
+sweep_probs, sweep_labels = score_blackbox(X_age_sweep)
+df_sweep = pd.DataFrame({"Age": age_range, "Class_0_Probability": 1-sweep_probs,
+    "Class_1_Probability": sweep_probs, "Predicted_Class": sweep_labels,
+    "Statutory_Reference": statutory_values})
+p = df_sweep.set_index("Age")["Class_1_Probability"]
+
+# Plot the model trajectory alongside the reference step
+fig, ax = plt.subplots(figsize=(13, 6))
+ax.axvspan(55, 65, color="orange", alpha=0.08, label="Pre-65 region")
+ax.plot(age_range, sweep_probs, marker="o", color="steelblue", label="Black-box probability")
+ax.step(age_range, statutory_values, where="post", color="black", linestyle="--", label="Age-based reference")
+ax.axvline(65, color="red", linestyle="--", label="Age 65")
+ax.axhline(0.5, color="gray", linestyle=":", label="0.5 comparison threshold")
+ax.scatter(64, p.loc[64], color="darkorange", s=90, zorder=5, label="Original applicant")
+
+# Annotate selected scores and configure the axes
+for age in [55, 60, 63, 64, 65, 66, 75]:
+    ax.annotate(f"{p.loc[age]:.3f}", (age, p.loc[age]), xytext=(0, 9), textcoords="offset points", ha="center", fontsize=9)
+ax.set(title="Controlled Age Sweep", xlabel="Age (years)", ylabel="Predicted probability / reference", xticks=age_range, ylim=(-0.05, 1.1))
+ax.legend(loc="upper left", bbox_to_anchor=(1.01, 1))
+plt.tight_layout()
+plt.show()
+```
+
+### LIME Analysis
+
+LIME generated 4,999 synthetic perturbations around the applicant and fitted a locally weighted linear surrogate to approximate the black-box model. However, 48.49% of the perturbations crossed the age-65 boundary, indicating that the synthetic neighborhood includes observations from both sides of a potentially important policy-related threshold. This may reduce the reliability of the local linear approximation because the model could exhibit different prediction behavior across the boundary. The weighted R² of 0.5298 indicates moderate local fidelity, while the applicant approximation error of 17.45 percentage points suggests that the surrogate does not closely reproduce the black-box model's prediction for the applicant. Overall, these results raise concerns about the reliability of the LIME explanation near the age-65 threshold.
+
+Table: LIME evaluation metrics {#tbl-lime-metrics}
+
+| Metric                        | Result   |
+|:------------------------------|---------:|
+| Generated perturbations       | 4,999    |
+| Boundary breach rate          | 48.49%   |
+| Weighted boundary breach      | 48.32%   |
+| Weighted R²                   | 0.5298   |
+| Applicant approximation error | 17.45 pp |
+
+The LIME explanation exhibits limited reliability near the age-65 threshold. Its surrogate predicts a public coverage probability of 63.37%, compared with 80.83% from the black-box model, resulting in an approximation error of 17.45 percentage points. Furthermore, the vendor model shows a 1.62-percentage-point increase in predicted probability between ages 64 and 65, whereas LIME estimates an annual change of only 0.42 percentage points. This suggests that the linear surrogate smooths over the model's behavior around the threshold. The high boundary breach rate also indicates that the perturbation neighborhood spans both sides of this threshold, potentially weakening the local approximation. Overall, the results suggest that standard LIME may not adequately capture threshold-related behavior in this application.
+
+| Method          | Probability |
+|:----------------|------------:|
+| Black-box model | 80.83%      |
+| LIME surrogate  | 63.37%      |
+: Predicted probabilities from the black-box model and LIME surrogate. {#tbl-lime-prediction}
+
+| Measurement                   | Change |
+|:------------------------------|-------:|
+| Vendor: age 64 to 65          | 1.62 pp |
+| LIME: estimated annual change | 0.42 pp |
+: Comparison of age-related prediction changes between the vendor model and LIME surrogate. {#tbl-lime-age-sensitivity}
+
+```python
+# Import LIME and statistical analysis tools
+from lime.lime_tabular import LimeTabularExplainer
+from sklearn.linear_model import LinearRegression
+from scipy.stats import norm
+
+# Set a random seed for reproducibility
+random_seed = 42
+np.random.seed(random_seed)
+
+# Define the number of synthetic observations
+num_samples = 5000
+
+# Identify numerical and categorical features
+numerical_features = ["AGEP", "PINCP"]
+
+categorical_features = [
+    feature for feature in feature_names
+    if feature not in numerical_features
+]
+
+# Obtain the column positions of categorical features
+categorical_indices = [
+    feature_names.index(feature)
+    for feature in categorical_features
+]
+
+# Extract the original applicant as a numerical array
+applicant_array = X_applicant.to_numpy(dtype=float)[0]
+
+# Store the column position of age
+age_index = feature_names.index("AGEP")
+
+# Define the LIME locality kernel width
+kernel_width = 0.75 * np.sqrt(len(feature_names))
+
+# Initialize the LIME explainer
+lime_explainer = LimeTabularExplainer(
+    training_data=X.to_numpy(dtype=float),
+    feature_names=feature_names,
+    categorical_features=categorical_indices,
+    class_names=["Without Coverage", "With Coverage"],
+    mode="classification",
+    discretize_continuous=False,
+    sample_around_instance=True,
+    feature_selection="none",
+    kernel_width=kernel_width,
+    random_state=random_seed
+)
+
+# Create lists to capture LIME's model queries
+lime_query_inputs = []
+lime_query_outputs = []
+
+# Define a prediction function that records the actual
+# observations submitted by LIME
+def lime_predict_fn(samples):
+
+    # Restore the original feature names
+    samples_df = pd.DataFrame(
+        samples,
+        columns=feature_names
+    )
+
+    # Query the black-box model
+    probabilities = np.asarray(
+        vendor_api.predict_proba(samples_df)
+    )
+
+    # Store the model inputs and returned probabilities
+    lime_query_inputs.append(samples_df.copy())
+    lime_query_outputs.append(probabilities.copy())
+
+    return probabilities
+
+# Initialize an unregularized linear regression surrogate
+lime_regressor = LinearRegression()
+
+# Generate the LIME explanation for Class 1
+lime_explanation = lime_explainer.explain_instance(
+    data_row=applicant_array,
+    predict_fn=lime_predict_fn,
+    labels=(1,),
+    num_features=len(feature_names),
+    num_samples=num_samples,
+    distance_metric="euclidean",
+    model_regressor=lime_regressor
+)
+
+```
+
+### Kernel SHAP Analysis
+
+Kernel SHAP was used to examine the contribution of individual features to the model's predictions, using 10 K-means centroids as the background dataset. Age received the largest positive SHAP attribution (+0.2155), indicating that it was the strongest positive contributor to the explained prediction relative to the SHAP baseline. During background substitution, 50 of the 1,001 evaluated input rows (5.00%) crossed the age-65 boundary. This indicates that boundary crossings were relatively limited in the evaluated samples. The additivity error was 0.0000, confirming that the SHAP attributions accurately reconstruct the model output within numerical precision. 
+
+| Metric                    | Result |
+|:--------------------------|-------:|
+| Evaluated input rows      | 1,001  |
+| Rows crossing age 65      | 50     |
+| Query boundary breach rate | 5.00%  |
+| Age SHAP attribution      | +0.2155 |
+| Additivity error          | 0.0000 |
+: Kernel SHAP evaluation metrics using 10 K-means background centroids. {#tbl-kernel-shap}
+
+The Kernel SHAP results demonstrate substantial sensitivity to background representation. Although individuals aged 65 or older account for 21.16% of the original dataset, they represent only 0.03% of the compressed K-means background weight. This suggests that K-means compression does not adequately preserve the age distribution relevant to the policy threshold. Comparing the two background strategies, the expected probabilities remain relatively similar (0.5196 versus 0.5131), but the age SHAP attribution decreases from +0.2155 with K-means to +0.0302 with the age-local background. This substantial difference indicates that the estimated contribution of age depends strongly on the selected reference population. The age-local background also eliminates query boundary crossings, compared with a 5.00% breach rate for K-means. Both approaches have zero additivity error, indicating that the differences are not due to numerical reconstruction errors.
+
+| Age Representation                        | Percentage |
+|:------------------------------------------|-----------:|
+| Original dataset aged 65 or older         | 21.16%     |
+| Compressed background weight aged 65 or older | 0.03% |
+: Representation of individuals aged 65 or older in the original dataset and compressed K-means background. {#tbl-background-age}
+
+| Metric              | K-means | Age-local |
+|:--------------------|--------:|----------:|
+| Expected probability | 0.5196 | 0.5131    |
+| Age SHAP attribution | +0.2155 | +0.0302  |
+| Query breach rate    | 5.00%  | 0.00%     |
+| Additivity error     | 0.0000 | 0.0000    |
+: Comparison of Kernel SHAP results using K-means and age-local background datasets. {#tbl-background-sensitivity}
+
+The comparison reveals different limitations in the two explanation methods. LIME's broad synthetic perturbation neighborhood results in a high boundary breach rate (48.49%) and moderate surrogate fidelity (weighted R² = 0.5298). Kernel SHAP produces a lower query boundary breach rate (5.00%), but its age attribution varies substantially depending on the selected background representation. This demonstrates that neither method is inherently reliable near the age-65 threshold without appropriate consideration of the underlying data and policy context. Both methods lack explicit awareness of the statutory eligibility boundary, and their boundary breach rates measure different sampling processes. Furthermore, accurate reconstruction of the black-box model's output does not guarantee that an explanation is representative or meaningful.
+
+| Measurement         | LIME                    | Kernel SHAP                |
+|:--------------------|:------------------------|:---------------------------|
+| Sampling method     | Synthetic perturbations | Background substitution   |
+| Boundary breach     | 48.49%                  | 5.00%                      |
+| Age importance rank | Second                  | First                      |
+| Evaluation          | Weighted R² = 0.5298    | Additivity error = 0       |
+| Primary concern     | Overly broad sampling   | Poor background representation |
+: Comparison of LIME and Kernel SHAP explanation methods and their limitations. {#tbl-lime-kernel-comparison}
+
+```python
+# Import SHAP
+import shap
+
+# Set a random seed for reproducibility
+np.random.seed(random_seed)
+
+# Determine the number of model input features
+D = len(feature_names)
+
+# Calculate the total number of possible feature coalitions
+total_coalitions = 2 ** D
+
+# Define the number of background centroids
+num_centroids = 10
+
+# Define the KernelSHAP sampling budget
+shap_num_samples = 100
+
+# Compress the audit dataset using K-means clustering
+X_background = shap.kmeans(X, num_centroids)
+
+# Convert the compressed background into a DataFrame
+X_bg_df = pd.DataFrame(
+    X_background.data,
+    columns=feature_names
+)
+
+# Extract the background centroid weights
+background_weights = np.asarray(
+    X_background.weights
+)
+
+# Normalize the weights
+background_weights = (
+    background_weights / background_weights.sum()
+)
+```
+
+```python
+# Create a list to capture KernelSHAP's model queries
+shap_query_inputs = []
+
+# Define the positive-class prediction function
+def shap_predict_fn(samples):
+
+    # Restore the original feature names
+    samples_df = pd.DataFrame(
+        samples,
+        columns=feature_names
+    )
+
+    # Record the observations evaluated by KernelSHAP
+    shap_query_inputs.append(samples_df.copy())
+
+    # Return the positive-class probabilities
+    return vendor_api.predict_proba(samples_df)[:, 1]
+
+# Initialize the KernelSHAP explainer
+shap_explainer = shap.KernelExplainer(
+    shap_predict_fn,
+    X_background,
+    link="identity"
+)
+
+# Clear background initialization queries so that
+# only explanation-stage queries are counted
+shap_query_inputs.clear()
+
+# Reset the random seed
+np.random.seed(random_seed)
+
+# Calculate Shapley values for the original applicant
+shap_values = shap_explainer.shap_values(
+    X_applicant,
+    nsamples=shap_num_samples,
+    l1_reg=0,
+    silent=True
+)
+
+# Convert the Shapley values into a one-dimensional array
+shap_values_array = np.asarray(shap_values).reshape(-1)
+
+# Verify the number of feature attributions
+assert len(shap_values_array) == len(feature_names)
+
+# Extract the expected model output
+shap_base_value = float(
+    np.asarray(shap_explainer.expected_value).ravel()[0]
+)
+
+# Create a summary of feature attributions
+shap_summary = pd.DataFrame({
+    "Feature": feature_names,
+    "Feature_Value": applicant_array,
+    "SHAP_Value": shap_values_array
+})
+
+# Calculate absolute attribution magnitudes
+shap_summary["Absolute_SHAP_Value"] = (
+    shap_summary["SHAP_Value"].abs()
+)
+
+# Sort features by attribution magnitude
+shap_summary = shap_summary.sort_values(
+    "Absolute_SHAP_Value",
+    ascending=False
+)
+
+# Extract the age attribution
+age_shap_value = shap_summary.loc[
+    shap_summary["Feature"] == "AGEP",
+    "SHAP_Value"
+].iloc[0]
+```
+
+## Week 3: First-Principles Implementation
+
+### Mathematical Analysis of Surrogate Failure
+
+**Ideal Statutory Step Function**
+
+$$
+f(x)=a+\Delta\mathbb{I}(x\geq65)
+$$
+
+**Weighted Linear Surrogate**
+
+$$
+\beta_1 =
+\frac{\operatorname{Cov}_w(X,f(X))}
+{\operatorname{Var}_w(X)}
+$$
+
+A linear surrogate cannot accurately represent a sudden change at the age-65 threshold because it assumes a constant rate of change. When LIME generates samples from both sides of the threshold, it tries to fit one straight line across two different regions. As a result, the surrogate may show a gradual increase instead of capturing the sharper change in the vendor model.
+
+This is consistent with our results: nearly half of the LIME perturbations cross the age-65 boundary, and the estimated annual change (0.42 percentage points) is smaller than the vendor model's observed change between ages 64 and 65 (1.62 percentage points).
+
+The ideal step function is used only as a theoretical example. The vendor model is not assumed to follow an exact step function.
+
+### Empirical Surrogate Analysis
+
+The vendor model's predicted probability increases gradually across the age-65 threshold. The changes range from 1.5185 to 1.7168 percentage points per year, with a weighted surrogate slope of 1.6635 percentage points per year. These results suggest that the model does not exhibit a sharp discontinuity at age 65 for the selected applicant. Instead, its predictions show a relatively consistent increase with age. Therefore, the positive slope estimated by the linear surrogate appears to reflect the vendor model's gradual age-related behavior rather than an abrupt threshold effect.
+
+**Actual Vendor Model**
+
+| Measurement | Change |
+|-------------|-------:|
+| Age 63 to 64 | 1.7168 pp |
+| Age 64 to 65 | 1.6184 pp |
+| Age 65 to 66 | 1.5185 pp |
+| Weighted surrogate slope | 1.6635 pp/year |
+: Age-related changes in the vendor model's predicted probability. {#tbl-vendor-age-change}
+
+### Boundary-Aware Perturbation Rule
+
+**Proposed Constraint**
+
+For applicants below age 65:
+
+$$
+0 \leq A' < 65
+$$
+
+For applicants aged 65 or older:
+
+$$
+A' \geq 65
+$$
+
+To address the limitations of standard LIME sampling, a boundary-aware perturbation rule is proposed. For applicants younger than 65, synthetic ages are restricted to values below 65. For applicants aged 65 or older, synthetic ages are restricted to values of 65 or above. This prevents perturbations from crossing the statutory boundary while preserving realistic integer ages. The approach aims to produce more relevant local explanations without modifying the original vendor model.
+
+**Bounded Gaussian Experiment**
+
+The bounded Gaussian experiment successfully eliminates age-65 boundary crossings by restricting synthetic ages to the same side of the threshold as the original applicant. Both approaches generated 5,000 perturbations, but the unbounded approach had a boundary breach rate of 39.78%, compared with 0.00% for bounded sampling. The mean predicted probability also decreased from 0.80569 to 0.78496, reflecting the change in the sampled age distribution. Overall, bounded sampling provides a more focused neighborhood for LIME explanations near the statutory threshold. However, this experiment evaluates local perturbation sampling and does not directly address Kernel SHAP's coalition masking or background representation.
+
+| Metric                  | Unbounded | Bounded |
+|:------------------------|----------:|--------:|
+| Perturbations           | 5,000     | 5,000   |
+| Minimum sampled age     | 57        | 55      |
+| Maximum sampled age     | 71        | 64      |
+| Boundary breach rate    | 39.78%    | 0.00%   |
+| Mean vendor probability | 0.80569   | 0.78496 |
+: Comparison of unbounded and boundary-aware Gaussian perturbation sampling. {#tbl-bounded-gaussian}
+
+### LIME: Proposed Sampling Methods
+
+#### Methods
+
+To improve LIME's explanation reliability near the age-65 threshold, four perturbation sampling methods are evaluated: unrestricted, adaptive, same-side bounded, and local bounded sampling. The unrestricted method follows the original Gaussian sampling approach, while the adaptive method reduces the sampling scale to generate perturbations closer to the applicant. The same-side bounded method restricts synthetic ages to 0–64, and the local bounded method further limits the range to 55–64.
+
+All methods use the same 64-year-old applicant from Week 2 and are evaluated across five random seeds. A shared independent test neighborhood is used to ensure a fair comparison. The evaluation focuses on boundary breach rates, surrogate fidelity, and applicant approximation error. The objective is to determine whether more constrained sampling produces more reliable local explanations without modifying the original vendor model.
+
+| Method           | Description                        |
+|:-----------------|:-----------------------------------|
+| Unrestricted     | Original LIME-style Gaussian sampling |
+| Adaptive         | Reduced Gaussian sampling scale    |
+| Same-side bounded | Integer ages restricted to 0–64   |
+| Local bounded    | Integer ages restricted to 55–64   |
+: Comparison of four proposed LIME perturbation sampling strategies. {#tbl-lime-sampling-methods}
+
+#### Experimental Results
+
+The results show that different perturbation strategies have different effects on LIME's explanation quality. Adaptive sampling reduces boundary breaches from 48.69% to 2.34% while improving shared-test R² from 0.5148 to 0.5480. Same-side bounded sampling eliminates boundary crossings but produces lower fidelity, with an R² of 0.4151 and an applicant approximation error of 30.84 percentage points. In contrast, local bounded sampling achieves a 0.00% boundary breach rate and the highest shared-test R² of 0.5497. This represents an improvement of 0.0349 over unrestricted sampling. However, the applicant approximation error remains substantial at 18.08 percentage points. Overall, local bounded sampling provides the best balance among the tested methods, although it does not fully resolve LIME's approximation limitations.
+
+| Method           | Breach Rate | Shared Test R² | Applicant Error |
+|:-----------------|------------:|---------------:|----------------:|
+| Unrestricted     | 48.69%      | 0.5148         | 18.19 pp        |
+| Adaptive         | 2.34%       | 0.5480         | 17.04 pp        |
+| Same-side bounded | 0.00%      | 0.4151         | 30.84 pp        |
+| Local bounded    | 0.00%       | 0.5497         | 18.08 pp        |
+: Comparison of LIME sampling strategies using boundary breach rate, shared-test fidelity, and applicant approximation error. {#tbl-lime-experimental-results}
+
+### Kernel SHAP: Eligibility-Aware Background
+
+To improve the relevance of the Kernel SHAP background, records were restricted to individuals younger than 65, matching the eligibility region of the age-64 applicant. This retained 7,884 records, which were compressed into 10 K-means centroids. All centroid ages ranged from 23 to 50, so the background contained no post-65 records.
+
+Compared with the original background, the expected probability increased slightly from 0.5196 to 0.5307, while the Age SHAP value increased from +0.2155 to +0.2486. This indicates that age has a larger positive contribution relative to the eligibility-aware reference population. The change demonstrates that SHAP attributions depend on the selected background dataset. 
+
+| Metric              | Original | Restricted |
+|:--------------------|---------:|-----------:|
+| Expected probability | 0.5196  | 0.5307     |
+| Age SHAP value       | +0.2155 | +0.2486    |
+| Background records   | —       | 7,884      |
+| K-means centroids    | 10      | 10         |
+| Centroid age range   | —       | 23–50      |
+
+: Comparison of Kernel SHAP results using the original and eligibility-aware background datasets. {#tbl-shap-eligibility-background}
+
+
+## Week 4: Synthesis & Evaluation
+
+This section synthesizes the XAI findings by examining prediction uncertainty and explanation stability across New York and Pennsylvania. Because the two states operate under different Medicaid eligibility thresholds, comparing their model outputs can help identify potential differences in predictive behavior.
+
+The analysis focuses on two aspects. First, predictive entropy is used to measure the model's uncertainty in its individual predictions and compare the average uncertainty between the two states. Second, surrogate stability is evaluated by repeating Kernel SHAP explanations with different background samples. By comparing age-related SHAP values across multiple random seeds, the analysis examines whether the explanations remain consistent when the reference population changes.
+
+### Model’s prediction uncertainty and surrogate stability
+
+```python
+import pandas as pd
+import numpy as np
+import vendor_api
+
+# Load the original audit dataset and separate model inputs
+df_audit = pd.read_parquet("data/audit_sample.parquet")
+X = df_audit.drop(columns=["PUBCOV", "STATE"])
+y_true = df_audit["PUBCOV"]
+feature_names = X.columns.tolist()
+```
+
+A. Compare prediction uncertainty between NY and PA
+
+For a binary classification model, predictive entropy - Shannon entropy is defined as:
+
+$$
+H(p) = -p\log(p) - (1-p)\log(1-p)
+$$
+
+The average predictive entropy for New York is:
+
+$$
+H_{NY} = \frac{1}{N_{NY}} \sum_{i=1}^{N_{NY}} H(p_i)
+$$
+
+The average predictive entropy for Pennsylvania is:
+
+$$
+H_{PA} = \frac{1}{N_{PA}} \sum_{i=1}^{N_{PA}} H(p_i)
+$$
+
+```python
+X_ny = X[X["ST"] == 36]
+X_pa = X[X["ST"] == 42]
+
+# predict by state
+ny_probs = vendor_api.predict_proba(X_ny)[:, 1]
+pa_probs = vendor_api.predict_proba(X_pa)[:, 1]
+
+# predictive entropy calculation
+
+def predictive_entropy(probs):
+   eps = 1e-10
+   probs = np.clip(probs, eps, 1 - eps)
+
+   return -(probs * np.log(probs)
+            + (1 - probs) * np.log(1 - probs))
+
+ny_entropy = predictive_entropy(ny_probs)
+pa_entropy = predictive_entropy(pa_probs)
+
+# Create summary statistics
+summary = pd.DataFrame({
+   "Metric": [
+      "Number of applicants",
+      "Mean predicted probability",
+      "Mean predictive entropy",
+      "Median predictive entropy",
+      "Percentage with probability between 0.4 and 0.6"
+   ],
+   "New York": [
+      len(ny_probs),
+      np.mean(ny_probs),
+      np.mean(ny_entropy),
+      np.median(ny_entropy),
+      np.mean((ny_probs >= 0.4) & (ny_probs <= 0.6)) * 100
+   ],
+   "Pennsylvania": [
+      len(pa_probs),
+      np.mean(pa_probs),
+      np.mean(pa_entropy),
+      np.median(pa_entropy),
+      np.mean((pa_probs >= 0.4) & (pa_probs <= 0.6)) * 100
+   ]
+})
+
+# Format the table
+summary = summary.round(4)
+
+display(summary)
+```
+| Metric                                         | New York | Pennsylvania |
+|:-----------------------------------------------|---------:|-------------:|
+| Number of applicants                           | 5,000    | 5,000        |
+| Mean predicted probability                     | 0.4085   | 0.6294       |
+| Mean predictive entropy                        | 0.4717   | 0.6548       |
+| Median predictive entropy                      | 0.4901   | 0.6710       |
+| Percentage with probability between 0.4 and 0.6 | 5.58%    | 39.66%       |
+: Predictive uncertainty comparison between New York and Pennsylvania {#tbl-uncertainty}
+
+The results show a clear difference in predictive uncertainty between New York and Pennsylvania. Despite having the same number of applicants (5,000 each), Pennsylvania has a higher mean predictive entropy (0.6548) than New York (0.4717). The median entropy shows a similar pattern, indicating that this difference is consistent across the two cohorts. Furthermore, 39.66% of Pennsylvania applicants receive predicted probabilities between 0.4 and 0.6, compared with only 5.58% in New York. This indicates that the model produces substantially more borderline predictions for Pennsylvania applicants.
+
+The mean predicted probability is also higher in Pennsylvania (0.6294) than in New York (0.4085), suggesting different prediction patterns across the two states. For the individual applicants examined, the model predicts a 13.10% probability of public coverage for the New York applicant and a 59.97% probability for the Pennsylvania applicant. These individual predictions further illustrate the difference in model outputs, although they should not be treated as representative of the entire state cohorts.
+
+Overall, Pennsylvania exhibits greater predictive uncertainty, which may warrant further investigation given the differences in state-level Medicaid eligibility thresholds. However, higher predictive entropy does not necessarily indicate lower model accuracy. The predictions should also be evaluated against observed outcomes to determine whether these differences reflect actual performance disparities.
+
+B. Compare KernelSHAP surrogate stability between NY and PA
+
+To evaluate the stability of KernelSHAP explanations, we conducted a sensitivity analysis by varying the background dataset across five independent random sampling iterations. In each iteration, we randomly sampled 100 observations from the original dataset using a different random seed (42, 123, 456, 789, and 2026).
+
+For each sampled background dataset, we initialized a new KernelSHAP explainer using the same trained prediction model. We then generated SHAP explanations for one fixed applicant aged 64 from New York and one from Pennsylvania. The same applicants were used across all five iterations to ensure that variations in feature attributions were not caused by differences in the individuals being explained. Both applicants were explained using the same background dataset within each iteration.
+
+```python
+import shap
+import numpy as np
+import warnings
+warnings.filterwarnings("ignore")
+
+def sample_background(data, n=100, random_state=42):
+   return data.sample(
+      n=min(n, len(data)),
+      random_state=random_state
+   )
+
+def predict_fn(data):
+   return vendor_api.predict_proba(data)[:, 1]
+
+seeds = [42, 123, 456, 789, 2026]
+
+ny_results = []
+pa_results = []
+X_ny = X_ny.reset_index(drop=True)
+X_pa = X_pa.reset_index(drop=True)
+
+for seed in seeds:
+
+   background = sample_background(
+      X,
+      n=100,
+      random_state=seed
+   )
+
+   explainer = shap.KernelExplainer(
+      predict_fn,
+      background
+   )
+
+   individual_ny = X_ny[X_ny["AGEP"] == 64].iloc[[0]]
+   # Explain the same NY applicants each time
+   ny_shap = explainer.shap_values(individual_ny, nsamples=200)
+
+   individual_pa = X_pa[X_pa["AGEP"] == 64].iloc[[0]]
+   # Explain the same PA applicants each time
+   pa_shap = explainer.shap_values(individual_pa, nsamples=200)
+
+   ny_results.append(np.asarray(ny_shap).reshape(-1))
+   pa_results.append(np.asarray(pa_shap).reshape(-1))
+
+age_idx = X.columns.get_loc("AGEP")
+
+results = []
+
+for seed, ny_shap, pa_shap in zip(seeds, ny_results, pa_results):
+
+   ny_age = ny_shap[age_idx]
+   pa_age = pa_shap[age_idx]
+
+   results.append({
+      "Seed": seed,
+      "NY AGE SHAP": ny_age,
+      "PA AGE SHAP": pa_age,
+      "Difference (NY - PA)": ny_age - pa_age
+   })
+
+age_comparison = pd.DataFrame(results)
+
+display(age_comparison.round(5))
+```
+| Seed | NY AGE SHAP | PA AGE SHAP | Difference (NY - PA) |
+|-----:|------------:|------------:|---------------------:|
+| 42   | 0.06169     | 0.05439     | 0.00731              |
+| 123  | 0.06325     | 0.05600     | 0.00725              |
+| 456  | 0.08487     | 0.07129     | 0.01358              |
+| 789  | 0.07672     | 0.06769     | 0.00903              |
+| 2026 | 0.07124     | 0.05737     | 0.01388              |
+
+: Age SHAP value comparison across random seeds for New York and Pennsylvania {#tbl-age-shap}
+
+```python
+stability = pd.DataFrame({
+   "State": ["NY", "PA"],
+   "Mean AGE SHAP": [
+      np.mean([x[age_idx] for x in ny_results]),
+      np.mean([x[age_idx] for x in pa_results])
+   ],
+   "Std AGE SHAP": [
+      np.std([x[age_idx] for x in ny_results]),
+      np.std([x[age_idx] for x in pa_results])
+   ],
+   "Variance AGE SHAP": [
+      np.var([x[age_idx] for x in ny_results]),
+      np.var([x[age_idx] for x in pa_results])
+   ]
+})
+
+display(stability.round(5))
+```
+
+| State | Mean AGE SHAP | Std AGE SHAP | Variance AGE SHAP |
+|:------|--------------:|-------------:|------------------:|
+| NY    | 0.07156       | 0.00861      | 0.00007           |
+| PA    | 0.06135       | 0.00681      | 0.00005           |
+
+: Summary statistics of AGE SHAP values across random seeds {#tbl-age-shap-summary}
+
+
+AGE SHAP values are positive for both applicants across all five background samples, indicating that age consistently increases the model's predicted probability of public coverage relative to the SHAP baseline. However, NY consistently has higher AGE SHAP values (0.06169–0.08487) than PA (0.05439–0.07129). This suggests that age has a stronger positive contribution to the NY applicant's prediction. Although the magnitude of the attributions varies with background selection, their positive direction remains consistent across all experiments, suggesting directional stability despite some sensitivity to background sampling.
+
+### Operational recommendation for the regulatory board
+
+The black-box model should not be approved as the sole decision-maker for automated public benefit determinations. Its overprediction of public coverage, relatively low precision, and potential difficulty capturing policy-related discontinuities raise concerns about its reliability in high-stakes applications. Human oversight should be required for eligibility decisions, supported by boundary-aware explanation methods that account for policy-related thresholds. Explanations should also be validated across multiple applicants and states, while prediction uncertainty and explanation stability should be monitored. Finally, statutory eligibility requirements should be independently verified rather than relying solely on model predictions.
+
